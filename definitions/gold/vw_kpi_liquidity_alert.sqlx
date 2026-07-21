@@ -1,0 +1,69 @@
+config {
+ type: "view",
+ description: "Vista analítica final para Looker Studio. Monitorea la fuga de capitales por
+spread de tasas.",
+ tags: ["gold", "kpi_dashboard"]
+}
+WITH daily_client_flows AS (
+ SELECT
+ DATE(transaction_timestamp) AS process_date,
+ client_id,
+ client_segment,
+ fund_type,
+ SUM(CASE WHEN transaction_type = 'APORTAR' THEN amount ELSE 0 END) AS total_inflow,
+ SUM(CASE WHEN transaction_type = 'RESCATAR' THEN amount ELSE 0 END) AS total_outflow
+ FROM
+ ${ref("stg_transactions")}
+ GROUP BY 1, 2, 3, 4
+),
+market_context AS (
+ SELECT
+ DATE(rate_date) AS rate_date,
+ sura_avg_rate,
+ market_benchmark_rate,
+ -- Invocación de Macro JavaScript para calcular el Spread de la competencia
+ ${financial_rules.calculate_spread("sura_avg_rate", "market_benchmark_rate")} AS rate_spread
+ FROM
+ ${ref("stg_market_rates")}
+),
+analytical_metrics AS (
+ SELECT
+ f.process_date,
+ f.client_id,
+ f.client_segment,
+ f.fund_type,
+ f.total_inflow,
+ f.total_outflow,
+ (f.total_inflow - f.total_outflow) AS net_new_money, -- KPI 1: Dinero Neto Ingresado
+ m.rate_spread,
+ -- Función de Ventana: Promedio histórico móvil de retiros del cliente (últimos 7 días)
+ AVG(f.total_outflow) OVER(
+ PARTITION BY f.client_id
+ ORDER BY f.process_date
+ ROWS BETWEEN 7 PRECEDING AND 1 PRECEDING
+ ) AS avg_outflow_7d,
+ -- Función de Ventana: Desviación estándar de retiros del cliente
+ STDDEV(f.total_outflow) OVER(
+ PARTITION BY f.client_id
+ ORDER BY f.process_date
+ ROWS BETWEEN 7 PRECEDING AND 1 PRECEDING
+ ) AS stddev_outflow_7d
+ FROM
+ daily_client_flows f
+ LEFT JOIN
+ market_context m ON f.process_date = m.rate_date
+)
+SELECT
+process_date,
+ client_id,
+ client_segment,
+ fund_type,
+ total_inflow,
+ total_outflow,
+ net_new_money,
+ rate_spread,
+ -- Aplicación de Macro JavaScript para alertar fuga anómala de capital
+ ${financial_rules.is_anomaly_outflow("total_outflow", "avg_outflow_7d",
+"COALESCE(stddev_outflow_7d, 0)")} AS alert_trigger_churn
+FROM
+ analytical_metrics

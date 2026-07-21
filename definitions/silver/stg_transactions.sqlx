@@ -1,0 +1,29 @@
+config {
+ type: "table",
+ description: "Tabla optimizada de transacciones diarias de clientes en fondos de inversión
+SURA",
+ bigquery: {
+ partitionBy: "DATE(transaction_timestamp)",
+ clusterBy: ["fund_type", "client_segment"]
+ },
+ assertions: {
+ uniqueKey: ["transaction_id"],
+ nonNull: ["client_id", "amount", "transaction_timestamp"]
+ }
+}
+SELECT
+ SAFE_CAST(transaction_id AS STRING) AS transaction_id,
+ SAFE_CAST(client_id AS STRING) AS client_id,
+ UPPER(client_segment) AS client_segment,
+ UPPER(fund_id) AS fund_id,
+ UPPER(fund_type) AS fund_type, -- Ej. Conservador, Balanceado, Agresivo
+ SAFE_CAST(amount AS NUMERIC) AS amount,
+ UPPER(transaction_type) AS transaction_type, -- APORTAR (Inflow) / RESCATAR (Outflow)
+ CAST(transaction_timestamp AS TIMESTAMP) AS transaction_timestamp,
+ -- Extracción de datos del JSON de logs de la app móvil (Demuestra habilidad Dev)
+ LAX_STRING(JSON_EXTRACT(metadata_json, '$.device_os')) AS client_device,
+ LAX_STRING(JSON_EXTRACT(metadata_json, '$.channel')) AS transaction_channel
+FROM
+ ${ref("raw_transactions")}
+WHERE
+ transaction_id IS NOT NULL
