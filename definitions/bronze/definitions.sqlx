@@ -1,0 +1,6 @@
+config {
+  type: "declaration",
+  database: "sura-wealth-analytics", /* Cambia esto por tu ID de proyecto real */
+  schema: "bronze",
+  name: "raw_transactions"
+}
